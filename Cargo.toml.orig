@@ -47,3 +47,6 @@ lyon.optional = true
 
 resvg.workspace = true
 resvg.optional = true
+
+[dev-dependencies]
+naga = { version = "27.0", features = ["wgsl-in", "spv-out"] }

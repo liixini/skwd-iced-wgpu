@@ -10,12 +10,10 @@ struct SolidVertexOutput {
 
 @vertex
 fn solid_vs_main(input: SolidVertexInput) -> SolidVertexOutput {
-    var out: SolidVertexOutput;
-
-    out.color = premultiply(input.color);
-    out.position = globals.transform * vec4<f32>(input.position, 0.0, 1.0);
-
-    return out;
+    return SolidVertexOutput(
+        globals.transform * vec4<f32>(input.position, 0.0, 1.0),
+        premultiply(input.color),
+    );
 }
 
 @fragment

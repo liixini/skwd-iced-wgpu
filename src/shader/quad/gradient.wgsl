@@ -29,8 +29,6 @@ struct GradientVertexOutput {
 
 @vertex
 fn gradient_vs_main(input: GradientVertexInput) -> GradientVertexOutput {
-    var out: GradientVertexOutput;
-
     var pos: vec2<f32> = input.position_and_scale.xy * globals.scale;
     var scale: vec2<f32> = input.position_and_scale.zw * globals.scale;
 
@@ -57,19 +55,19 @@ fn gradient_vs_main(input: GradientVertexInput) -> GradientVertexOutput {
         vec4<f32>(pos + pos_snap - vec2<f32>(0.5, 0.5), 0.0, 1.0)
     );
 
-    out.position = globals.transform * transform * vec4<f32>(vertex_position(input.vertex_index), 0.0, 1.0);
-    out.colors_1 = input.colors_1;
-    out.colors_2 = input.colors_2;
-    out.colors_3 = input.colors_3;
-    out.colors_4 = input.colors_4;
-    out.offsets = input.offsets;
-    out.direction = input.direction * globals.scale;
-    out.position_and_scale = vec4<f32>(pos + pos_snap, scale + scale_snap);
-    out.border_color = premultiply(input.border_color);
-    out.border_radius = border_radius * globals.scale;
-    out.border_width = input.border_width * globals.scale;
-
-    return out;
+    return GradientVertexOutput(
+        globals.transform * transform * vec4<f32>(vertex_position(input.vertex_index), 0.0, 1.0),
+        input.colors_1,
+        input.colors_2,
+        input.colors_3,
+        input.colors_4,
+        input.offsets,
+        input.direction * globals.scale,
+        vec4<f32>(pos + pos_snap, scale + scale_snap),
+        premultiply(input.border_color),
+        border_radius * globals.scale,
+        input.border_width * globals.scale,
+    );
 }
 
 fn random(coords: vec2<f32>) -> f32 {
@@ -92,33 +90,28 @@ fn gradient(
     let unit = normalize(v1);
     let coord_offset = dot(unit, v2) / length(v1);
 
-    //need to store these as a var to use dynamic indexing in a loop
-    //this is already added to wgsl spec but not in wgpu yet
-    var colors_arr = colors;
-    var offsets_arr = offsets;
-
     var color: vec4<f32>;
 
     let noise_granularity: f32 = 0.3/255.0;
 
     for (var i: i32 = 0; i < last_index; i++) {
-        let curr_offset = offsets_arr[i];
-        let next_offset = offsets_arr[i+1];
+        let curr_offset = stop_offset(offsets, i);
+        let next_offset = stop_offset(offsets, i+1);
 
-        if (coord_offset <= offsets_arr[0]) {
-            color = colors_arr[0];
+        if (coord_offset <= offsets[0]) {
+            color = colors[0];
         }
 
         if (curr_offset <= coord_offset && coord_offset <= next_offset) {
-            let from_ = colors_arr[i];
-            let to_ = colors_arr[i+1];
+            let from_ = stop_color(colors, i);
+            let to_ = stop_color(colors, i+1);
             let factor = smoothstep(curr_offset, next_offset, coord_offset);
 
             color = interpolate_color(from_, to_, factor);
         }
 
-        if (coord_offset >= offsets_arr[last_index]) {
-            color = colors_arr[last_index];
+        if (coord_offset >= stop_offset(offsets, last_index)) {
+            color = stop_color(colors, last_index);
         }
     }
 
@@ -141,7 +134,7 @@ fn gradient_fs_main(input: GradientVertexOutput) -> @location(0) vec4<f32> {
     let offsets_1: vec4<f32> = unpack_u32(input.offsets.xy);
     let offsets_2: vec4<f32> = unpack_u32(input.offsets.zw);
 
-    var offsets = array<f32, 8>(
+    let offsets = array<f32, 8>(
         offsets_1.x,
         offsets_1.y,
         offsets_1.z,
@@ -155,7 +148,7 @@ fn gradient_fs_main(input: GradientVertexOutput) -> @location(0) vec4<f32> {
     //TODO could just pass this in to the shader but is probably more performant to just check it here
     var last_index = 7;
     for (var i: i32 = 0; i <= 7; i++) {
-        if (offsets[i] > 1.0) {
+        if (stop_offset(offsets, i) > 1.0) {
             last_index = i - 1;
             break;
         }

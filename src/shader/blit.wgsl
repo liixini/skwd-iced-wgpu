@@ -1,12 +1,3 @@
-var<private> uvs: array<vec2<f32>, 6> = array<vec2<f32>, 6>(
-    vec2<f32>(0.0, 0.0),
-    vec2<f32>(1.0, 0.0),
-    vec2<f32>(1.0, 1.0),
-    vec2<f32>(0.0, 0.0),
-    vec2<f32>(0.0, 1.0),
-    vec2<f32>(1.0, 1.0)
-);
-
 @group(0) @binding(0) var u_sampler: sampler;
 @group(0) @binding(1) var<uniform> u_ratio: vec4<f32>;
 @group(1) @binding(0) var u_texture: texture_2d<f32>;
@@ -20,15 +11,23 @@ struct VertexOutput {
     @location(0) uv: vec2<f32>,
 }
 
+fn uv_at(vertex_index: u32) -> vec2<f32> {
+    switch vertex_index {
+        case 0u, 3u: { return vec2<f32>(0.0, 0.0); }
+        case 1u: { return vec2<f32>(1.0, 0.0); }
+        case 4u: { return vec2<f32>(0.0, 1.0); }
+        default: { return vec2<f32>(1.0, 1.0); }
+    }
+}
+
 @vertex
 fn vs_main(input: VertexInput) -> VertexOutput {
-    let uv = uvs[input.vertex_index];
+    let uv = uv_at(input.vertex_index);
 
-    var out: VertexOutput;
-    out.uv = uv * u_ratio.xy;
-    out.position = vec4<f32>(uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0);
-
-    return out;
+    return VertexOutput(
+        vec4<f32>(uv * vec2(2.0, -2.0) + vec2(-1.0, 1.0), 0.0, 1.0),
+        uv * u_ratio.xy,
+    );
 }
 
 @fragment

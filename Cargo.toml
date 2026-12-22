@@ -115,6 +115,13 @@ features = [
 ]
 default-features = false
 
+[dev-dependencies.naga]
+version = "27.0"
+features = [
+    "wgsl-in",
+    "spv-out",
+]
+
 [lints.clippy]
 default_trait_access = "deny"
 filter_map_next = "deny"

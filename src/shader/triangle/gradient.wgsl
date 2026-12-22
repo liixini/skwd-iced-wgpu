@@ -21,18 +21,16 @@ struct GradientVertexOutput {
 
 @vertex
 fn gradient_vs_main(input: GradientVertexInput) -> GradientVertexOutput {
-    var output: GradientVertexOutput;
-
-    output.position = globals.transform * vec4<f32>(input.v_pos, 0.0, 1.0);
-    output.raw_position = input.v_pos;
-    output.colors_1 = input.colors_1;
-    output.colors_2 = input.colors_2;
-    output.colors_3 = input.colors_3;
-    output.colors_4 = input.colors_4;
-    output.offsets = input.offsets;
-    output.direction = input.direction;
-
-    return output;
+    return GradientVertexOutput(
+        globals.transform * vec4<f32>(input.v_pos, 0.0, 1.0),
+        input.v_pos,
+        input.colors_1,
+        input.colors_2,
+        input.colors_3,
+        input.colors_4,
+        input.offsets,
+        input.direction,
+    );
 }
 
 /// Returns the current interpolated color with a max 8-stop gradient
@@ -51,33 +49,28 @@ fn gradient(
     let unit = normalize(v1);
     let coord_offset = dot(unit, v2) / length(v1);
 
-    //need to store these as a var to use dynamic indexing in a loop
-    //this is already added to wgsl spec but not in wgpu yet
-    var colors_arr = colors;
-    var offsets_arr = offsets;
-
     var color: vec4<f32>;
 
     let noise_granularity: f32 = 0.3/255.0;
 
     for (var i: i32 = 0; i < last_index; i++) {
-        let curr_offset = offsets_arr[i];
-        let next_offset = offsets_arr[i+1];
+        let curr_offset = stop_offset(offsets, i);
+        let next_offset = stop_offset(offsets, i+1);
 
-        if (coord_offset <= offsets_arr[0]) {
-            color = colors_arr[0];
+        if (coord_offset <= offsets[0]) {
+            color = colors[0];
         }
 
         if (curr_offset <= coord_offset && coord_offset <= next_offset) {
-            let from_ = colors_arr[i];
-            let to_ = colors_arr[i+1];
+            let from_ = stop_color(colors, i);
+            let to_ = stop_color(colors, i+1);
             let factor = smoothstep(curr_offset, next_offset, coord_offset);
 
             color = interpolate_color(from_, to_, factor);
         }
 
-        if (coord_offset >= offsets_arr[last_index]) {
-            color = colors_arr[last_index];
+        if (coord_offset >= stop_offset(offsets, last_index)) {
+            color = stop_color(colors, last_index);
         }
     }
 
@@ -100,7 +93,7 @@ fn gradient_fs_main(input: GradientVertexOutput) -> @location(0) vec4<f32> {
     let offsets_1: vec4<f32> = unpack_u32(input.offsets.xy);
     let offsets_2: vec4<f32> = unpack_u32(input.offsets.zw);
 
-    var offsets = array<f32, 8>(
+    let offsets = array<f32, 8>(
         offsets_1.x,
         offsets_1.y,
         offsets_1.z,
@@ -113,7 +106,7 @@ fn gradient_fs_main(input: GradientVertexOutput) -> @location(0) vec4<f32> {
 
     var last_index = 7;
     for (var i: i32 = 0; i <= 7; i++) {
-        if (offsets[i] >= 1.0) {
+        if (stop_offset(offsets, i) >= 1.0) {
             last_index = i;
             break;
         }

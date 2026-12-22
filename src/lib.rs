@@ -69,6 +69,32 @@ pub fn set_texture_compression_bc_required(required: bool) {
         .store(required, std::sync::atomic::Ordering::Release);
 }
 
+/// Opens the device in place of [`wgpu::Adapter::request_device`] when it
+/// returns one. A consumer that needs extra device extensions or queues sets
+/// it at process startup, before creating any compositor.
+pub type DeviceOpener = fn(
+    &wgpu::Adapter,
+    &wgpu::DeviceDescriptor<'_>,
+) -> Option<(wgpu::Device, wgpu::Queue)>;
+
+static DEVICE_OPENER: std::sync::OnceLock<DeviceOpener> =
+    std::sync::OnceLock::new();
+
+/// Only affects devices created after this call. Returns `false` when an
+/// opener was already set.
+pub fn set_device_opener(opener: DeviceOpener) -> bool {
+    DEVICE_OPENER.set(opener).is_ok()
+}
+
+fn open_device(
+    adapter: &wgpu::Adapter,
+    descriptor: &wgpu::DeviceDescriptor<'_>,
+) -> Option<(wgpu::Device, wgpu::Queue)> {
+    DEVICE_OPENER
+        .get()
+        .and_then(|open| open(adapter, descriptor))
+}
+
 fn required_features(require_bc: bool) -> wgpu::Features {
     if cfg!(feature = "texture-compression-bc") && require_bc {
         wgpu::Features::TEXTURE_COMPRESSION_BC
@@ -497,8 +523,12 @@ impl Renderer {
         ));
 
         let scale = Transformation::scale(scale_factor);
+        let screen = physical_bounds;
+        let multisampled = self.triangle.is_multisampled();
+        let mut resolved = 0;
+        let layers = self.layers.as_slice();
 
-        for layer in self.layers.iter() {
+        for (index, layer) in layers.iter().enumerate() {
             let Some(physical_bounds) =
                 physical_bounds.intersection(&(layer.bounds * scale_factor))
             else {
@@ -524,39 +554,68 @@ impl Renderer {
             }
 
             if !layer.triangles.is_empty() {
-                let _ = ManuallyDrop::into_inner(render_pass);
-
                 let render_span = debug::render(debug::Primitive::Triangle);
-                mesh_layer += self.triangle.render(
-                    &self.engine.triangle_pipeline,
-                    encoder,
-                    frame,
-                    mesh_layer,
-                    &layer.triangles,
-                    physical_bounds,
-                    scale,
-                );
-                render_span.finish();
 
-                render_pass = ManuallyDrop::new(encoder.begin_render_pass(
-                    &wgpu::RenderPassDescriptor {
-                        label: Some("iced_wgpu render pass"),
-                        color_attachments: &[Some(
-                            wgpu::RenderPassColorAttachment {
-                                view: frame,
-                                depth_slice: None,
-                                resolve_target: None,
-                                ops: wgpu::Operations {
-                                    load: wgpu::LoadOp::Load,
-                                    store: wgpu::StoreOp::Store,
+                if !multisampled || index >= resolved {
+                    let _ = ManuallyDrop::into_inner(render_pass);
+
+                    if multisampled {
+                        let (run, end) = multisampled_run(
+                            &layers[index..],
+                            screen,
+                            scale_factor,
+                        );
+
+                        mesh_layer += self.triangle.render_multisampled(
+                            &self.engine.triangle_pipeline,
+                            encoder,
+                            mesh_layer,
+                            &run,
+                            scale,
+                        );
+                        resolved = index + end;
+                    } else {
+                        mesh_layer += self.triangle.render(
+                            &self.engine.triangle_pipeline,
+                            encoder,
+                            frame,
+                            mesh_layer,
+                            &layer.triangles,
+                            physical_bounds,
+                            scale,
+                        );
+                    }
+
+                    render_pass = ManuallyDrop::new(encoder.begin_render_pass(
+                        &wgpu::RenderPassDescriptor {
+                            label: Some("iced_wgpu render pass"),
+                            color_attachments: &[Some(
+                                wgpu::RenderPassColorAttachment {
+                                    view: frame,
+                                    depth_slice: None,
+                                    resolve_target: None,
+                                    ops: wgpu::Operations {
+                                        load: wgpu::LoadOp::Load,
+                                        store: wgpu::StoreOp::Store,
+                                    },
                                 },
-                            },
-                        )],
-                        depth_stencil_attachment: None,
-                        timestamp_writes: None,
-                        occlusion_query_set: None,
-                    },
-                ));
+                            )],
+                            depth_stencil_attachment: None,
+                            timestamp_writes: None,
+                            occlusion_query_set: None,
+                        },
+                    ));
+                }
+
+                if multisampled {
+                    self.triangle.resolve(
+                        &self.engine.triangle_pipeline,
+                        scissor_rect,
+                        &mut render_pass,
+                    );
+                }
+
+                render_span.finish();
             }
 
             if !layer.primitives.is_empty() {
@@ -697,6 +756,48 @@ impl Renderer {
                 .count()
         });
     }
+}
+
+fn multisampled_run(
+    layers: &[Layer],
+    screen: Rectangle,
+    scale_factor: f32,
+) -> (Vec<(&triangle::Batch, Rectangle)>, usize) {
+    let mut run = Vec::new();
+    let mut clips: Vec<Rectangle<u32>> = Vec::new();
+    let mut end = 0;
+
+    for (index, layer) in layers.iter().enumerate() {
+        if layer.triangles.is_empty() {
+            continue;
+        }
+
+        let Some(bounds) = screen.intersection(&(layer.bounds * scale_factor))
+        else {
+            continue;
+        };
+
+        let Some(clip) = bounds.snap() else {
+            continue;
+        };
+
+        if clips.iter().any(|drawn| overlaps(*drawn, clip)) {
+            break;
+        }
+
+        run.push((&layer.triangles, bounds));
+        clips.push(clip);
+        end = index + 1;
+    }
+
+    (run, end)
+}
+
+fn overlaps(a: Rectangle<u32>, b: Rectangle<u32>) -> bool {
+    a.x < b.x + b.width
+        && b.x < a.x + a.width
+        && a.y < b.y + b.height
+        && b.y < a.y + a.height
 }
 
 impl core::Renderer for Renderer {

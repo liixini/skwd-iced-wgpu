@@ -91,6 +91,8 @@ impl Pipeline {
                             "\n",
                             include_str!("../shader/quad/gradient.wgsl"),
                             "\n",
+                            include_str!("../shader/gradient.wgsl"),
+                            "\n",
                             include_str!("../shader/color.wgsl"),
                             "\n",
                             include_str!("../shader/color/linear_rgb.wgsl")

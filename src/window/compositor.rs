@@ -161,19 +161,19 @@ impl Compositor {
         let mut errors = Vec::new();
 
         for required_limits in limits {
-            let result = adapter
-                .request_device(&wgpu::DeviceDescriptor {
-                    label: Some(
-                        "iced_wgpu::window::compositor device descriptor",
-                    ),
-                    required_features: crate::configured_features(),
-                    required_limits: required_limits.clone(),
-                    memory_hints: wgpu::MemoryHints::MemoryUsage,
-                    trace: wgpu::Trace::Off,
-                    experimental_features: wgpu::ExperimentalFeatures::disabled(
-                    ),
-                })
-                .await;
+            let descriptor = wgpu::DeviceDescriptor {
+                label: Some("iced_wgpu::window::compositor device descriptor"),
+                required_features: crate::configured_features(),
+                required_limits: required_limits.clone(),
+                memory_hints: wgpu::MemoryHints::MemoryUsage,
+                trace: wgpu::Trace::Off,
+                experimental_features: wgpu::ExperimentalFeatures::disabled(),
+            };
+
+            let result = match crate::open_device(&adapter, &descriptor) {
+                Some(opened) => Ok(opened),
+                None => adapter.request_device(&descriptor).await,
+            };
 
             match result {
                 Ok((device, queue)) => {

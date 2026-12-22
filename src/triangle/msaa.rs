@@ -353,6 +353,14 @@ impl State {
                 occlusion_query_set: None,
             });
 
+        self.draw(pipeline, &mut render_pass);
+    }
+
+    pub fn draw<'a>(
+        &'a self,
+        pipeline: &'a Pipeline,
+        render_pass: &mut wgpu::RenderPass<'a>,
+    ) {
         render_pass.set_pipeline(&pipeline.raw);
         render_pass.set_bind_group(0, &self.constants, &[]);
         render_pass.set_bind_group(

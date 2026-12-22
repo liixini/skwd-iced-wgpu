@@ -212,6 +212,10 @@ impl State {
         }
     }
 
+    pub fn is_multisampled(&self) -> bool {
+        self.msaa.is_some()
+    }
+
     pub fn render(
         &mut self,
         pipeline: &Pipeline,
@@ -222,9 +226,83 @@ impl State {
         bounds: Rectangle,
         screen_transformation: Transformation,
     ) -> usize {
+        render(
+            encoder,
+            target,
+            self.msaa.as_ref().zip(pipeline.msaa.as_ref()),
+            &pipeline.solid,
+            &pipeline.gradient,
+            bounds,
+            self.items(start, batch, screen_transformation),
+        );
+
+        group_count(batch)
+    }
+
+    pub fn render_multisampled(
+        &self,
+        pipeline: &Pipeline,
+        encoder: &mut wgpu::CommandEncoder,
+        start: usize,
+        layers: &[(&Batch, Rectangle)],
+        screen_transformation: Transformation,
+    ) -> usize {
+        let Some(msaa) = &pipeline.msaa else {
+            return 0;
+        };
+
+        let mut render_pass = msaa.render_pass(encoder);
         let mut layer_count = 0;
 
-        let items = batch.iter().filter_map(|item| match item {
+        for (batch, bounds) in layers {
+            for (layer, meshes, transformation) in
+                self.items(start + layer_count, batch, screen_transformation)
+            {
+                layer.render(
+                    &pipeline.solid,
+                    &pipeline.gradient,
+                    meshes,
+                    *bounds,
+                    transformation,
+                    &mut render_pass,
+                );
+            }
+
+            layer_count += group_count(batch);
+        }
+
+        layer_count
+    }
+
+    pub fn resolve<'a>(
+        &'a self,
+        pipeline: &'a Pipeline,
+        bounds: Rectangle<u32>,
+        render_pass: &mut wgpu::RenderPass<'a>,
+    ) {
+        if let Some((state, pipeline)) =
+            self.msaa.as_ref().zip(pipeline.msaa.as_ref())
+        {
+            render_pass.set_scissor_rect(
+                bounds.x,
+                bounds.y,
+                bounds.width,
+                bounds.height,
+            );
+
+            state.draw(pipeline, render_pass);
+        }
+    }
+
+    fn items<'a>(
+        &'a self,
+        start: usize,
+        batch: &'a Batch,
+        screen_transformation: Transformation,
+    ) -> impl Iterator<Item = (&'a Layer, &'a [Mesh], Transformation)> {
+        let mut layer_count = 0;
+
+        batch.iter().filter_map(move |item| match item {
             Item::Group {
                 transformation,
                 meshes,
@@ -250,19 +328,7 @@ impl State {
                     screen_transformation * *transformation,
                 ))
             }
-        });
-
-        render(
-            encoder,
-            target,
-            self.msaa.as_ref().zip(pipeline.msaa.as_ref()),
-            &pipeline.solid,
-            &pipeline.gradient,
-            bounds,
-            items,
-        );
-
-        layer_count
+        })
     }
 
     pub fn trim(&mut self) {
@@ -270,6 +336,13 @@ impl State {
 
         self.prepare_layer = 0;
     }
+}
+
+fn group_count(batch: &Batch) -> usize {
+    batch
+        .iter()
+        .filter(|item| matches!(item, Item::Group { .. }))
+        .count()
 }
 
 impl Pipeline {
@@ -898,6 +971,8 @@ mod gradient {
                             include_str!("shader/triangle.wgsl"),
                             "\n",
                             include_str!("shader/triangle/gradient.wgsl"),
+                            "\n",
+                            include_str!("shader/gradient.wgsl"),
                             "\n",
                             include_str!("shader/color.wgsl"),
                             "\n",

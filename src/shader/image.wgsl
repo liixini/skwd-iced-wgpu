@@ -33,39 +33,23 @@ struct VertexOutput {
 
 @vertex
 fn vs_main(input: VertexInput) -> VertexOutput {
-    var out: VertexOutput;
-
     // Generate a vertex position in the range [0, 1] from the vertex index
     let corner = vertex_position(input.vertex_index);
 
     let tile = input.tile;
     let center = input.center;
 
-    // List the unrotated tile corners
-    let corners = array<vec2<f32>, 4>(
-        tile.xy,                              // Top left
-        tile.xy + vec2<f32>(tile.z, 0.0),     // Top right
-        tile.xy + vec2<f32>(0.0, tile.w),     // Bottom left
-        tile.xy + tile.zw                     // Bottom right
-    );
-
     // Rotate tile corners around center
     let cos_r = cos(-input.rotation); // Clockwise
     let sin_r = sin(-input.rotation);
-    var rotated = array<vec2<f32>, 4>();
-
-    for (var i = 0u; i < 4u; i++) {
-        let c = corners[i] - input.center;
-        rotated[i] = vec2<f32>(c.x * cos_r - c.y * sin_r, c.x * sin_r + c.y * cos_r) + input.center;
-    }
+    let top_left = rotate(tile.xy, input.center, cos_r, sin_r);
+    let top_right = rotate(tile.xy + vec2<f32>(tile.z, 0.0), input.center, cos_r, sin_r);
+    let bottom_left = rotate(tile.xy + vec2<f32>(0.0, tile.w), input.center, cos_r, sin_r);
+    let bottom_right = rotate(tile.xy + tile.zw, input.center, cos_r, sin_r);
 
     // Find bounding box of rotated tile
-    var min_xy = rotated[0];
-    var max_xy = rotated[0];
-    for (var i = 1u; i < 4u; i++) {
-        min_xy = min(min_xy, rotated[i]);
-        max_xy = max(max_xy, rotated[i]);
-    }
+    let min_xy = min(min(min(top_left, top_right), bottom_left), bottom_right);
+    let max_xy = max(max(max(top_left, top_right), bottom_left), bottom_right);
     let rotated_bounds = vec4<f32>(min_xy, max_xy - min_xy);
 
     // Intersect with clip bounds
@@ -75,32 +59,36 @@ fn vs_main(input: VertexInput) -> VertexOutput {
 
     // Calculate the vertex position
     let v_pos = clipped_tile.xy + corner * clipped_tile.zw;
-    out.position = vec4(vec2(globals.scale_factor), 1.0, 1.0) * vec4<f32>(v_pos, 0.0, 1.0);
-    out.clip_bounds = globals.scale_factor * input.clip_bounds;
+    var position = vec4(vec2(globals.scale_factor), 1.0, 1.0) * vec4<f32>(v_pos, 0.0, 1.0);
+    var clip_bounds = globals.scale_factor * input.clip_bounds;
 
     // Calculate rotated UV
     let uv = input.atlas_pos + (v_pos - tile.xy) / tile.zw * input.atlas_scale;
     let uv_center = input.atlas_pos + input.atlas_scale / 2.0;
 
-    let d = uv - uv_center;
-    out.uv = vec2<f32>(d.x * cos_r - d.y * sin_r, d.x * sin_r + d.y * cos_r) + uv_center;
-
     // Snap position to the pixel grid
     if bool(input.snap) {
-        out.position = round(out.position);
-        out.clip_bounds = vec4(
-            round(out.clip_bounds.xy),
-            round(out.clip_bounds.xy + out.clip_bounds.zw) - out.clip_bounds.xy,
+        position = round(position);
+        clip_bounds = vec4(
+            round(clip_bounds.xy),
+            round(clip_bounds.xy + clip_bounds.zw) - clip_bounds.xy,
         );
     }
 
-    out.position = globals.transform * out.position;
-    out.border_radius = globals.scale_factor * min(input.border_radius, vec4(min(input.clip_bounds.z, input.clip_bounds.w) / 2.0));
-    out.atlas = vec4(input.atlas_pos, input.atlas_pos + input.atlas_scale);
-    out.layer = input.layer;
-    out.opacity = input.opacity;
+    return VertexOutput(
+        globals.transform * position,
+        clip_bounds,
+        globals.scale_factor * min(input.border_radius, vec4(min(input.clip_bounds.z, input.clip_bounds.w) / 2.0)),
+        vec4(input.atlas_pos, input.atlas_pos + input.atlas_scale),
+        input.layer,
+        input.opacity,
+        rotate(uv, uv_center, cos_r, sin_r),
+    );
+}
 
-    return out;
+fn rotate(point: vec2<f32>, center: vec2<f32>, cos_r: f32, sin_r: f32) -> vec2<f32> {
+    let d = point - center;
+    return vec2<f32>(d.x * cos_r - d.y * sin_r, d.x * sin_r + d.y * cos_r) + center;
 }
 
 @fragment
